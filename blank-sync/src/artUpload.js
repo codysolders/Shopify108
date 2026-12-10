@@ -93,6 +93,16 @@ export function originAllowed(origin, set) {
   return Boolean(m && set.previewSuffix && m[1].endsWith(set.previewSuffix));
 }
 
+/**
+ * Pure: the visitor's real address. Cloud Run adds the address it saw to the END of
+ * X-Forwarded-For, after anything the sender wrote there, so the last entry is the only one a
+ * script can't fake. (The first entry is whatever the sender typed.)
+ */
+export function clientIp(headers = {}, remote = '') {
+  const parts = String(headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(remote || '');
+}
+
 const recent = new Map(); // ip -> [timestamps]
 /** At most `max` uploads per address per hour, so nobody can fill the store's Files. */
 export function rateLimited(ip, { max = 30, now = Date.now() } = {}) {
