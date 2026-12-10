@@ -22,6 +22,19 @@ test('photos come from the design first, then the linked blank, never from mocku
   assert.equal(photos.white.url, cdn('w.jpg'), 'a mockup is not a plain photo');
 });
 
+test('photos never come from a ready-made design, even a real photo of one', () => {
+  const sel = (design, color) => [{ name: 'Design', value: design }, { name: 'Color', value: color }];
+  const pv = (design, color, url, alt = '') => ({ selectedOptions: sel(design, color), media: { nodes: [{ alt, image: { url, width: 1000, height: 1000 } }] } });
+  const bare = (design, color) => ({ selectedOptions: sel(design, color), media: { nodes: [] } });
+  const photos = d.photosByColor({
+    options: [{ name: 'Design', values: ['Your art', 'Goat'] }, { name: 'Color', values: ['Red', 'Green'] }],
+    variants: { nodes: [bare('Your art', 'Red'), pv('Your art', 'Green', cdn('own-green.jpg')), pv('Goat', 'Red', cdn('goat.jpg'), 'Real photo: Goat sweater')] },
+    blank: { reference: { options: [{ name: 'Color', values: [] }], variants: { nodes: [v('Red', cdn('blank-red.jpg')), v('Green', cdn('blank-green.jpg'))] } } },
+  });
+  assert.equal(photos.red.url, cdn('blank-red.jpg'), 'the blank, not the goat photo');
+  assert.equal(photos.green.url, cdn('own-green.jpg'), 'the upload variant\'s own photo still wins');
+});
+
 test('designer product: only Designer-tagged products, photos keyed by the product\'s own color names', async () => {
   d.clearDesignerCache();
   const product = (tags) => ({
