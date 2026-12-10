@@ -35,11 +35,20 @@ query P($id: ID!) {
   }
 }`;
 
-/** Pure: one photo per color: the design's own variant photo first, then the linked blank's. */
+/**
+ * Pure: one photo per color: the design's own upload-variant photo first (e.g. "Your art"), then
+ * the linked blank's. Photos of ready-made designs are never used: the shopper's art goes on a
+ * blank shirt, not on top of another printed design.
+ */
 export function photosByColor(product) {
   const out = {};
-  const add = (variants, optName) => {
+  const ownDesign = designOption(product.options)?.name;
+  const add = (variants, optName, designName) => {
     for (const v of variants || []) {
+      if (designName) {
+        const d = v.selectedOptions.find((o) => o.name === designName)?.value;
+        if (d && !isUploadDesign(d)) continue;
+      }
       const color = v.selectedOptions.find((o) => o.name === optName)?.value;
       const m = v.media?.nodes?.[0];
       if (!color || !m?.image?.url || isMockup(m)) continue;
@@ -48,7 +57,7 @@ export function photosByColor(product) {
     }
   };
   const own = colorOption(product.options)?.name;
-  if (own) add(product.variants?.nodes, own);
+  if (own) add(product.variants?.nodes, own, ownDesign);
   const blank = product.blank?.reference;
   const blankOpt = blank && colorOption(blank.options)?.name;
   if (blankOpt) add(blank.variants?.nodes, blankOpt);
