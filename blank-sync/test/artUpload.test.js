@@ -117,3 +117,16 @@ test('several designs and print answers are read from the order line', () => {
     lines: [{ title: 'Gang', quantity: 1, art: a.artOnLine(attrs), lost: [], notes: a.printNotes(attrs) }] }] });
   assert.match(html, /Print size:<\/b> 10 in wide/);
 });
+
+test('rate limits use the address Cloud Run saw, not one the sender wrote', async () => {
+  const { clientIp, rateLimited } = await import('../src/artUpload.js');
+  assert.equal(clientIp({ 'x-forwarded-for': '203.0.113.9' }), '203.0.113.9');
+  assert.equal(clientIp({ 'x-forwarded-for': '1.2.3.4, 203.0.113.9' }), '203.0.113.9', 'a faked first entry is ignored');
+  assert.equal(clientIp({ 'x-forwarded-for': '1.1.1.1, 2.2.2.2 , 203.0.113.9' }), '203.0.113.9');
+  assert.equal(clientIp({}, '198.51.100.7'), '198.51.100.7', 'falls back to the connection address');
+  // A script that changes its fake first entry every time still hits the limit.
+  const now = Date.now();
+  let blocked = false;
+  for (let i = 0; i < 31; i++) blocked = rateLimited(clientIp({ 'x-forwarded-for': `10.0.0.${i}, 203.0.113.77` }), { now });
+  assert.equal(blocked, true);
+});

@@ -10,7 +10,7 @@ import { addBlankKey, createBlank, colorsFromLink, blankLists, renderAddBlankPag
 import { createTemplate } from './templates.js';
 import { mockupsKey, loadProduct, listTagged, designTags, saveArt, savePlace, savePhoto, makeMockups, hidePlainPhotos } from './mockups.js';
 import { renderMockupHome, renderMockupGroup, renderMockupProduct } from './mockupPage.js';
-import { customOrdersKey, saveCustomerArt, allowedOrigins, originAllowed, rateLimited, ordersWithArt } from './artUpload.js';
+import { customOrdersKey, saveCustomerArt, allowedOrigins, originAllowed, rateLimited, ordersWithArt, clientIp } from './artUpload.js';
 import { artUploadScript } from './artScript.js';
 import { renderCustomOrdersPage } from './customOrdersPage.js';
 import { designerProduct, designerScript, mockupRequest, drawMockup } from './designer.js';
@@ -157,7 +157,7 @@ export function createServer() {
           res.writeHead(400, { 'Content-Type': 'text/plain' });
           return res.end('bad mockup link');
         }
-        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+        const ip = clientIp(req.headers, req.socket.remoteAddress);
         if (rateLimited(`mockup:${ip}`, { max: 200 })) {
           res.writeHead(429, { 'Content-Type': 'text/plain' });
           return res.end('too many mockups, try again later');
@@ -192,7 +192,7 @@ export function createServer() {
           log(`art upload refused from origin "${origin}"`);
           return json(403, { error: 'Uploads only work from our store.' });
         }
-        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+        const ip = clientIp(req.headers, req.socket.remoteAddress);
         if (rateLimited(ip)) return json(429, { error: 'Too many uploads. Please wait a bit, or email your art to us.' });
         try {
           const form = await readMultipart(req, 26 * 1024 * 1024);
