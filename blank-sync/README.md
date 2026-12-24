@@ -15,6 +15,21 @@ design product use it.
 - **Selling a blank directly** (for example ringing up a plain shirt at the shop) works like it does
   today. Shopify takes it off the blank, and the designs update to match.
 
+## The staff pages
+
+Everything staff need is behind one private **staff link**. Run `npm run links` in Cloud Shell once to
+get it. Open it on a phone or computer and that device stays signed in for 180 days after each time the
+link is opened, so bookmark it. The home page also has a **Copy staff link** button for the next device.
+
+- **Home**: what needs doing today (custom orders to print, low shirts, designs to fix), every page, and
+  short how-to steps.
+- **Custom orders**, **Reorder list**, **Mockups**: described below.
+- **Blank shirts**: counts by color and size, plus each shirt's supplier, link and reorder numbers.
+- **Add shirts**: a new shirt style, new colors, and the design tags and templates.
+
+Anyone with the staff link can use all of these pages, so share it only with staff. The older links that
+open a single page still work.
+
 ## Adding a new design
 
 Pick whichever is easiest. Either way the app does the rest within a few seconds of saving:
@@ -38,18 +53,18 @@ Run `npm run check` at any time to see which designs are linked and any variants
 
 ## Adding a new blank
 
-Open the **Add a blank** page (run `npm run links` in Cloud Shell to get the private link). Fill in
+Open **Add shirts** from the staff home page. Fill in
 the name with its style number, supplier, link, colors (or press **Get colors from this link**), sizes,
-"Reorder at" and order quantity. It creates the blank product (tracked, never oversold, not on the
+when to reorder and how many. It creates the blank product (tracked, never oversold, not on the
 online store) and its design template. Then count your shirts and enter the numbers in Shopify.
 
-**New colors for a blank you already have:** on the same page, under **Add colors to a blank**,
-pick the blank and type the colors (or press **Show supplier colors I don't have**). Every size is
+**New colors for a blank you already have:** on the same page, under **Add colors**,
+pick the shirt and type the colors (or press **Show colors we don't have yet**). Every size is
 added at 0. Colors added in Shopify admin work too: whenever a blank gains a color or size, the app
 adds it to that blank's design template automatically. Existing designs are left alone, so each
 design only offers the colors you choose.
 
-The same page has **Make template** buttons for blanks that don't have one yet. From Cloud Shell:
+**Tags and templates** on that page has **Make template** buttons for blanks that don't have one yet. From Cloud Shell:
 `npm run template -- 64200`.
 
 ## One-time setup
@@ -87,7 +102,8 @@ gcloud run deploy blank-sync \
 ```
 
 `YOUR-STORE` is the part before `.myshopify.com`. The command prints a URL like
-`https://blank-sync-abc123-uw.a.run.app`. Open it and you should see `blank-sync ok (dry run)`.
+`https://blank-sync-abc123-uw.a.run.app`. Open it with `/health` on the end and you should see
+`blank-sync ok (dry run)`.
 
 Cost: Cloud Run's free tier covers 2 million requests a month, so a store this size should cost
 $0 to a few dollars a month. `--max-instances 1 --concurrency 1` makes sure two orders are never
@@ -130,7 +146,7 @@ Watch the logs for the first few orders with
 
 ## Mockups: each design on each blank color
 
-Open the **Mockups** page (`npm run links` prints its private link) and pick a group, like
+Open **Mockups** from the staff home page and pick a group, like
 `union-3711`.
 
 1. **Art for each design.** Upload a PNG with a see-through background for Design 1, Design 2, ...
@@ -159,7 +175,7 @@ so they preview and open anywhere (Safari and iPhones already do this themselves
 and its link goes on the order as the **Artwork** line property. Add to cart is blocked until the
 upload finishes. Orders with art are tagged `custom-art`.
 
-The private **Custom orders** page (`npm run links` prints its link) lists recent orders with art,
+The **Custom orders** page (on the staff home page) opens on orders still to print, and **All** lists every recent order with art,
 with a download button for each file. It also flags orders where the old upload button lost the file.
 
 Theme snippet (a **Custom Liquid** block in the product information section of the product template):
@@ -215,7 +231,8 @@ To move or resize the print area for one product, open it on the Mockups page, a
 
 ## Restock minimums and the reorder list
 
-On each **blank** product in Shopify, fill in (under Metafields):
+On the **Blank shirts** page, open **Supplier and reorder settings** for each shirt. Or fill in the same
+settings on the **blank** product in Shopify (under Metafields):
 
 - **Supplier**: SanMar, Bayside, AKWA, ...
 - **Reorder link**: the supplier's page for that blank.
@@ -256,6 +273,8 @@ run `node scripts/make-env.js` and `node scripts/store-secrets.js` again.
 ## For developers
 
 - Node 20+. Dependencies: nodemailer (email) and sharp (mockup images). `npm test` runs the tests.
+- `src/layout.js`: the look and menu shared by every staff page. `src/home.js`: the home page and staff link.
+  `src/blanksPage.js`: the Blank shirts page.
 - `src/mockups.js` and `src/mockupPage.js`: the Mockups page and image generator.
 - `src/artUpload.js`, `src/artScript.js`, `src/customOrdersPage.js`: customer art upload and the Custom orders page.
 - `src/designer.js`, `src/teeDesigner.client.js`: the tee designer (product photos, the browser script, mockup pictures).

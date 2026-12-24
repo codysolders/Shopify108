@@ -1,68 +1,43 @@
 // HTML for the private Mockups pages.
-import { config } from './config.js';
+import { page, esc, small, adminProduct as admin } from './layout.js';
 import { PRESETS, DEFAULT_DESIGN, designOption, colorOption, colorKey, isMockup, planMockups } from './mockups.js';
 
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const admin = (id) => `https://admin.shopify.com/store/${config.shop}/products/${String(id).split('/').pop()}`;
-const small = (url, w = 400) => (url && url.includes('cdn.shopify.com') ? `${url}${url.includes('?') ? '&' : '?'}width=${w}` : url || '');
-
-const STYLE = `
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#6b6b6b;--line:#d9d9d9;--accent:#0a6c4a;--warn:#b42318;--okbg:#e8f5ef;--badbg:#fdecea;--tile:#f4f4f4}
-@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#eee;--muted:#a0a0a0;--line:#3a3a3a;--accent:#3fbf8f;--warn:#ff7a6e;--okbg:#12291f;--badbg:#2e1513;--tile:#222}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:960px;margin:0 auto;padding:16px}
-h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:28px 0 8px}
-.v{color:var(--muted);font-size:13px}a{color:var(--accent)}
-button,.btn{padding:9px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
-button.sec{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:6px 10px;font-size:13px}
-button:disabled{opacity:.5;cursor:default}
-.msg{padding:12px;border-radius:8px;margin:12px 0;border:1px solid var(--line)}.ok{background:var(--okbg)}.bad{background:var(--badbg)}
-.list{list-style:none;padding:0;margin:0}.list li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
-.list img{width:56px;height:56px;object-fit:cover;border-radius:6px;background:var(--tile)}
-.list .grow{flex:1;min-width:0}
+const CSS = `
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .tile{position:relative;background:var(--tile);border-radius:8px;overflow:hidden}
 .tile>img{display:block;width:100%;height:auto}
 .box{position:absolute;outline:1px dashed transparent}
 .show-box .box{outline-color:#e0457b}
 .box img{width:100%;height:100%;object-fit:contain;object-position:top center;display:block}
-.cap{font-size:12px;padding:4px 6px;color:var(--muted)}
+.row select{width:auto;max-width:100%}
+.cap{font-size:13px;padding:4px 6px;color:var(--muted)}
 .sliders{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px 16px;margin:8px 0}
-.sliders label{font-size:13px;display:block}
-input[type=range]{width:100%}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.card{border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0}
+.sliders label{font-size:15px;margin:6px 0;font-weight:400}
+input[type=range]{width:100%;height:32px;accent-color:var(--accent)}
 .art{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .art img{width:72px;height:72px;object-fit:contain;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/12px 12px;border-radius:6px}
-select,input[type=file]{font:inherit;max-width:100%}
-code{font:13px ui-monospace,monospace}
 #log{white-space:pre-wrap;font:13px ui-monospace,monospace}
 `;
 
-function shell(title, body, script = '') {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title><style>${STYLE}</style></head>
-<body><main>${body}</main>${script ? `<script>${script}</script>` : ''}</body></html>`;
-}
+const shell = (title, body, { script = '', nav = false } = {}) => page({ title, body, script, nav, active: 'mockups', css: CSS });
 
 const banner = (msg, bad) => (msg ? `<div class="msg ${bad ? 'bad' : 'ok'}">${esc(msg)}</div>` : '');
 
 /** Home: pick a group of design products by tag. */
-export function renderMockupHome({ key, tags, msg }) {
+export function renderMockupHome({ key, tags, msg, bad, nav }) {
   const k = encodeURIComponent(key);
   const body = `
 <h1>Mockups</h1>
-<div class="v">Put each design's art on the photo of every blank color, and show it on the matching variants.</div>
-${banner(msg)}
-<h2>Pick a group</h2>
-<ul class="list">${tags.map((t) => `<li><span class="grow"><a href="/mockups?key=${k}&tag=${encodeURIComponent(t.tag)}">${esc(t.tag)}</a></span><span class="v">${t.count} product${t.count === 1 ? '' : 's'}</span></li>`).join('') || '<li>No tagged products found.</li>'}</ul>`;
-  return shell('Mockups', body);
+<p class="lead">Put a design on a photo of every shirt color. Shoppers then see the design on the color they pick.</p>
+${banner(msg, bad)}
+<h2>Pick a group of products</h2>
+<p class="v">Groups come from the tags on products in Shopify.</p>
+<ul class="list">${tags.map((t) => `<li><span class="grow"><a href="/mockups?key=${k}&tag=${encodeURIComponent(t.tag)}">${esc(t.tag)}</a></span><span class="v">${t.count} product${t.count === 1 ? '' : 's'}</span></li>`).join('') || '<li>No groups yet. Add a tag to your design products in Shopify.</li>'}</ul>`;
+  return shell('Mockups', body, { nav });
 }
 
 /** One group (a tag): upload each design's art once for every product, then make all mockups. */
-export function renderMockupGroup({ key, tag, products, msg, bad }) {
+export function renderMockupGroup({ key, tag, products, msg, bad, nav }) {
   const k = encodeURIComponent(key);
   const designs = [...new Set(products.flatMap((p) => p.designs))];
   const artFor = (d) => products.map((p) => p.art[d]).find(Boolean);
@@ -105,7 +80,7 @@ ${artCards}
 <div class="row"><button id="all">Make missing mockups for all ${products.length}</button><span class="v">Takes about a minute per product. Keep this page open.</span></div>
 <div id="log" class="v"></div>
 <ul class="list">${rows}</ul>`;
-  return shell(`Mockups: ${tag}`, body, runnerScript(k));
+  return shell(`Mockups: ${tag}`, body, { script: runnerScript(k), nav });
 }
 
 function runnerScript(k) {
@@ -118,6 +93,7 @@ async function make(id, design, force) {
 }
 const logEl = document.getElementById('log');
 const say = (t) => { if (logEl) logEl.textContent += t + '\\n'; };
+const done = (what) => { say('Done.'); const b = document.createElement('button'); b.className = 'sec'; b.textContent = 'Show the new ' + what; b.onclick = () => location.assign(location.href.replace(/&(msg|bad)=[^&]*/g, '')); logEl.append(b); };
 const allBtn = document.getElementById('all');
 if (allBtn) allBtn.onclick = async () => {
   allBtn.disabled = true; logEl.textContent = '';
@@ -133,7 +109,7 @@ if (allBtn) allBtn.onclick = async () => {
       say(name + ': ' + made + ' made' + (missing.size ? '. Skipped: ' + [...missing].slice(0, 4).join(', ') : ''));
     } catch (e) { say(name + ': ' + e.message); }
   }
-  say('Done. Reload to see the counts.');
+  done('counts');
   allBtn.disabled = false;
 };
 document.querySelectorAll('button[data-make]').forEach((b) => b.onclick = async () => {
@@ -145,16 +121,16 @@ document.querySelectorAll('button[data-make]').forEach((b) => b.onclick = async 
     try {
       say(design + ': working...');
       const d = await make(id, design, force);
-      say(design + ': ' + (d.dryRun ? 'dry run, would make ' + d.wouldMake : (d.made || 0) + ' made') + ((d.missing || []).length ? '. Skipped: ' + d.missing.map((m) => (m.color || '') + ' ' + m.reason).join(', ') : ''));
+      say(design + ': ' + (d.dryRun ? 'practice mode, would make ' + d.wouldMake : (d.made || 0) + ' made') + ((d.missing || []).length ? '. Skipped: ' + d.missing.map((m) => (m.color || '') + ' ' + m.reason).join(', ') : ''));
     } catch (e) { say(design + ': ' + e.message); }
   }
-  say('Done. Reload to see them.');
+  done('mockups');
   document.querySelectorAll('button[data-make]').forEach((x) => x.disabled = false);
 });`;
 }
 
 /** One product: preview every design on every color, move the art, pick photos, make mockups. */
-export function renderMockupProduct({ key, product: p, tag = '', msg, bad }) {
+export function renderMockupProduct({ key, product: p, tag = '', msg, bad, nav }) {
   const k = encodeURIComponent(key);
   const dOpt = designOption(p.options);
   const cOpt = colorOption(p.options);
@@ -219,8 +195,11 @@ export function renderMockupProduct({ key, product: p, tag = '', msg, bad }) {
 <div class="v">${tag ? `<a href="/mockups?key=${k}&tag=${encodeURIComponent(tag)}">Back to ${esc(tag)}</a> · ` : `<a href="/mockups?key=${k}">All groups</a> · `}<a href="${esc(admin(p.id))}" target="_blank">Open in Shopify</a></div>
 <h1>${esc(p.title)}</h1>
 ${banner(msg, bad)}
-<h2>Preview</h2>
-<div class="v">This is how the mockups will look. Move the art with the sliders, then save.</div>
+<h2>1. Add the art</h2>
+<div class="v">Use a PNG with a see-through background. Art with a white background shows a white box.</div>
+${artCards}
+<h2>2. Check where the art sits</h2>
+<div class="v">This is how the mockups will look. Move the art with the sliders, then press Save placement.</div>
 <form method="post" action="/mockups/place?key=${k}" id="placeForm">
 <input type="hidden" name="id" value="${esc(p.id)}"><input type="hidden" name="back" value="${esc(back)}">
 <div class="row"><b>Start from:</b> <button type="button" class="sec" data-preset="front">Full front</button><button type="button" class="sec" data-preset="chest">Left chest</button><button type="button" class="sec" data-preset="hat">Hat front</button>
@@ -233,8 +212,8 @@ ${banner(msg, bad)}
 </div>
 <div class="row"><button>Save placement</button>${p.placeSaved ? '' : '<span class="v">Not saved yet: this is a starting guess.</span>'}</div>
 </form>
-<div id="previews">${firstArt ? previews : '<div class="msg">Upload art below to see the preview.</div>'}</div>
-<h2>Make mockups</h2>
+<div id="previews">${firstArt ? previews : '<div class="msg">Add the art in step 1 to see the preview.</div>'}</div>
+<h2>3. Make the mockups</h2>
 ${missingText}
 <div class="row">
 <button data-make="${esc(JSON.stringify(designs))}" data-id="${esc(p.id)}">Make missing mockups (${plan.jobs.length})</button>
@@ -242,13 +221,13 @@ ${missingText}
 </div>
 <div class="v">Each mockup is attached to every size of its design and color. Changing art, photos or placement marks them "needs remake".</div>
 <div id="log" class="v"></div>
-<h2>Art</h2>
-${artCards}
-<h2>Blank photo for each color</h2>
+<details><summary><b>More options: shirt photos and tidying the store page</b></summary>
+<h2>Shirt photo for each color</h2>
 <ul class="list">${photoRows}</ul>
 ${mockupCount ? `<h2>Tidy the store page</h2>
 <div class="v">Once every color has mockups, you can take the plain blank photos off the product page. They stay in Shopify Files, so mockups can still be remade.</div>
-<form method="post" action="/mockups/hide?key=${k}" class="row"><input type="hidden" name="id" value="${esc(p.id)}"><input type="hidden" name="back" value="${esc(back)}"><button class="sec">Hide plain blank photos</button></form>` : ''}`;
+<form method="post" action="/mockups/hide?key=${k}" class="row"><input type="hidden" name="id" value="${esc(p.id)}"><input type="hidden" name="back" value="${esc(back)}"><button class="sec">Hide plain blank photos</button></form>` : ''}
+</details>`;
   const script = `
 const presets = ${JSON.stringify(PRESETS)};
 const form = document.getElementById('placeForm');
@@ -261,5 +240,5 @@ form.querySelectorAll('input[type=range]').forEach((r) => r.oninput = draw);
 document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => { const p = presets[b.dataset.preset]; for (const n of ['x','y','w','h']) form.elements[n].value = p[n]; draw(); });
 document.getElementById('showBox').onchange = (e) => document.getElementById('previews').classList.toggle('show-box', e.target.checked);
 ${runnerScript(k)}`;
-  return shell(`Mockups: ${p.title}`, body, script);
+  return shell(`Mockups: ${p.title}`, body, { script, nav });
 }

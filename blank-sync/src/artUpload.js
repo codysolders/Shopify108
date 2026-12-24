@@ -230,6 +230,7 @@ export function artOnLine(attrs = []) {
   }
   for (const a of attrs) {
     if (ours.test(a.key) || a.key.startsWith('_')) continue;
+    if (/\/mockup\.jpg\?/.test(a.value || '')) continue; // our drawn mockup, shown on its own
     if (isUrl(a.value) && /cdn\.shopify\.com|\/uploads\//.test(a.value)) out.push({ url: a.value, name: a.key });
   }
   return out;
