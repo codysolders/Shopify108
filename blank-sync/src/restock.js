@@ -4,8 +4,10 @@ import { config } from './config.js';
 import { graphql } from './shopify.js';
 import { fetchDesignProducts } from './blankMap.js';
 import { exactSupplierLink } from './supplierLinks.js';
+import { page, esc, adminProduct } from './layout.js';
 
 const DEFAULT_ORDER_QTY = 12;
+export const NO_SUPPLIER = 'No supplier set';
 
 const BLANK_PRODUCTS = `
 query Blanks($after: String) {
@@ -47,8 +49,8 @@ query BlankVariants($id: ID!, $after: String) {
 const int = (mf) => (mf?.value != null && mf.value !== '' && !Number.isNaN(Number(mf.value)) ? Number(mf.value) : null);
 const img = (media) => media?.preview?.image?.url || null;
 
-/** Blank products = any product used as a design's blank, or with a "Reorder at" set. */
-export async function fetchBlanksForRestock(gql = graphql) {
+/** Blank products = any product used as a design's blank, with a "Reorder at" set, or listed in `alsoIds`. */
+export async function fetchBlanksForRestock(gql = graphql, alsoIds = new Set()) {
   const usedAsBlank = new Set((await fetchDesignProducts(gql)).map((d) => d.blankId));
   const products = [];
   let after = null;
@@ -56,12 +58,12 @@ export async function fetchBlanksForRestock(gql = graphql) {
     const data = await gql(BLANK_PRODUCTS, { after });
     for (const p of data.products.nodes) {
       if (p.status === 'ARCHIVED') continue;
-      if (!usedAsBlank.has(p.id) && int(p.reorderAt) === null) continue;
+      if (!usedAsBlank.has(p.id) && !alsoIds.has(p.id) && int(p.reorderAt) === null) continue;
       products.push({
         id: p.id,
         title: p.title,
         image: img(p.featuredMedia),
-        supplier: p.supplier?.value || 'No supplier set',
+        supplier: p.supplier?.value || NO_SUPPLIER,
         reorderUrl: p.reorderUrl?.value || null,
         reorderAt: int(p.reorderAt),
         reorderQty: int(p.reorderQty),
@@ -161,21 +163,18 @@ export function reorderKey(secret = config.clientSecret) {
   return crypto.createHmac('sha256', secret || 'unset').update('reorder-page').digest('hex').slice(0, 24);
 }
 
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const pacific = (now) => now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' });
 
-const adminProductUrl = (productId) =>
-  `https://admin.shopify.com/store/${config.shop}/products/${String(productId).split('/').pop()}`;
-
-export function renderReorderPage({ groups, notSet, lowCount }, now = new Date()) {
-  const when = now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' });
+/** The list as an email: self-contained and kept simple, because mail apps drop most styling. */
+export function renderReorderEmail({ groups, notSet, lowCount }, now = new Date()) {
+  const when = pacific(now);
   const sections = groups
     .map((g) => {
       const rows = g.lines
         .map(
           (l) => `<tr>
   <td>${l.image ? `<img src="${esc(l.image)}" alt="" width="56" height="56">` : ''}</td>
-  <td><a href="${esc(adminProductUrl(l.productId))}">${esc(l.product)}</a><div class="v">${esc(l.variant)}${l.sku ? ` · ${esc(l.sku)}` : ''}</div></td>
+  <td><a href="${esc(adminProduct(l.productId))}">${esc(l.product)}</a><div class="v">${esc(l.variant)}${l.sku ? ` · ${esc(l.sku)}` : ''}</div></td>
   <td class="n ${l.available <= 0 ? 'out' : ''}">${l.available}</td>
   <td class="n">${l.reorderAt}</td>
   <td class="n b">${l.orderQty}</td>
@@ -225,4 +224,52 @@ details{margin-top:8px}.note{color:var(--muted);margin-top:24px}
 ${lowCount ? sections : '<p class="ok">Every blank is above its minimum.</p>'}
 ${notSetNote}
 </main></body></html>`;
+}
+
+const PAGE_CSS = `
+.item{display:grid;grid-template-columns:64px 1fr auto;gap:4px 14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.item img,.item .ph{width:64px;height:64px;border-radius:8px;object-fit:cover;background:var(--tile);display:block}
+.item b.n{font-size:17px}.out{color:var(--warn);font-weight:700}
+@media (max-width:520px){.item .btn{grid-column:2/4;justify-self:start}}
+`;
+
+export function renderReorderPage({ groups, notSet, lowCount }, { now = new Date(), nav = false } = {}) {
+  const sections = groups
+    .map((g) => {
+      const items = g.lines
+        .map(
+          (l) => `<div class="item">
+${l.image ? `<img src="${esc(l.image)}" alt="">` : '<span class="ph"></span>'}
+<div><b class="n">${esc(l.variant)}</b><div class="v"><a href="${esc(adminProduct(l.productId))}" target="_blank" rel="noopener">${esc(l.product)}</a>${l.sku ? ` · ${esc(l.sku)}` : ''}</div>
+<div><span class="${l.available <= 0 ? 'out' : ''}">${l.available <= 0 ? 'None left' : `${l.available} left`}</span>, order <b>${l.orderQty}</b></div></div>
+${l.reorderUrl ? `<a class="btn" href="${esc(l.reorderUrl)}" target="_blank" rel="noopener">${l.exactLink ? 'Order' : 'Supplier page'}</a>` : '<span class="v">No link saved</span>'}
+</div>`,
+        )
+        .join('\n');
+      const copyText = g.lines.map((l) => `${l.orderQty} x ${l.product} - ${l.variant}${l.sku ? ` (${l.sku})` : ''}`).join('\n');
+      return `<section>
+<h2>${esc(g.supplier)}</h2>
+<div class="v">${g.lines.length} color/size${g.lines.length === 1 ? '' : 's'}, ${g.totalQty} shirts to order</div>
+${items}
+<details><summary>Copy this order as a list</summary><textarea readonly aria-label="Order list" rows="${Math.min(12, g.lines.length + 1)}">${esc(copyText)}</textarea><button type="button" class="sec" data-copy>Copy list</button></details>
+</section>`;
+    })
+    .join('\n');
+  const where = nav ? '<a href="/blanks">Blank shirts</a>' : 'the blank product in Shopify, under "Reorder at (default)"';
+  return page({
+    title: 'Reorder list',
+    active: 'reorder',
+    nav,
+    css: PAGE_CSS,
+    body: `<h1>Reorder list</h1>
+<p class="lead">${lowCount ? `${lowCount} color/size${lowCount === 1 ? ' is' : 's are'} low. <b>Order</b> opens that exact shirt on the supplier's site. <b>Supplier page</b> means you pick the color and size there.` : 'Nothing to order right now.'}</p>
+${lowCount ? sections : '<p class="msg ok">Every blank is above its minimum.</p>'}
+${notSet.length ? `<p class="msg">${notSet.length} color/size${notSet.length === 1 ? ' is' : 's are'} not checked, because no reorder number is set. Set it on ${where}.</p>` : ''}
+<p class="v">Updated ${esc(pacific(now))} Pacific. Reload the page for the latest.</p>`,
+    script: `document.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
+  const t = b.parentNode.querySelector('textarea');
+  t.select();
+  try { await navigator.clipboard.writeText(t.value); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Selected. Now copy it.'; }
+});`,
+  });
 }

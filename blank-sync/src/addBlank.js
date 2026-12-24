@@ -8,6 +8,7 @@ import { normValue } from './matching.js';
 import { getDefaultLocationId } from './inventory.js';
 import { listProducts, suggestTag } from './designSetup.js';
 import { supplierColors, plainProductLink } from './supplierLinks.js';
+import { page, esc, adminProduct as admin } from './layout.js';
 
 export const DEFAULT_SIZES = 'S, M, L, XL, 2XL, 3XL';
 
@@ -40,32 +41,46 @@ export function splitList(text) {
 const whole = (v) => (v === '' || v == null ? null : Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : NaN);
 const money = (v) => (v === '' || v == null ? null : /^\d+(\.\d{1,2})?$/.test(String(v).trim()) ? String(v).trim() : NaN);
 
+/**
+ * Pure: check a blank's supplier and reorder settings, from the Add a blank form or the Blank shirts page.
+ * Returns { errors, fields }; a field left empty has the value null.
+ */
+export function parseReorderSettings(form) {
+  const errors = [];
+  const reorderAt = whole(form.reorderAt);
+  const reorderQty = whole(form.reorderQty);
+  const link = String(form.reorderUrl || '').trim();
+  if (Number.isNaN(reorderAt)) errors.push('"Reorder when down to" must be a whole number.');
+  if (Number.isNaN(reorderQty) || reorderQty === 0) errors.push('"How many to order" must be a whole number, 1 or more.');
+  if (link && !/^https?:\/\/\S+$/i.test(link)) errors.push('The supplier link must start with https://');
+  return {
+    errors,
+    fields: [
+      { key: 'supplier', type: 'single_line_text_field', value: String(form.supplier || '').trim() || null },
+      { key: 'reorder_url', type: 'url', value: link || null },
+      { key: 'reorder_at', type: 'number_integer', value: reorderAt },
+      { key: 'reorder_qty', type: 'number_integer', value: reorderQty },
+    ],
+  };
+}
+
 /** Pure: check the form and build the productSet input. Returns { errors } or { input }. */
 export function buildBlankInput(form) {
   const errors = [];
   const title = String(form.title || '').trim();
   const colors = splitList(form.colors);
   const sizes = splitList(form.sizes);
-  const reorderAt = whole(form.reorderAt);
-  const reorderQty = whole(form.reorderQty);
   const cost = money(form.cost);
-  const link = String(form.reorderUrl || '').trim();
   if (!title) errors.push('Give the blank a name, like "Gildan 64000 Inventory".');
   if (!colors.length) errors.push('List at least one color.');
   if (!sizes.length) errors.push('List at least one size.');
   if (colors.length * sizes.length > 2000) errors.push('That is more than 2,000 color/size combinations.');
-  if (Number.isNaN(reorderAt)) errors.push('"Reorder at" must be a whole number.');
-  if (Number.isNaN(reorderQty)) errors.push('"Order quantity" must be a whole number.');
   if (Number.isNaN(cost)) errors.push('Cost must be a price like 3.25.');
-  if (link && !/^https?:\/\/\S+$/i.test(link)) errors.push('The supplier link must start with https://');
+  const settings = parseReorderSettings(form);
+  errors.push(...settings.errors);
   if (errors.length) return { errors };
 
-  const metafields = [];
-  const mf = (key, type, value) => value != null && value !== '' && metafields.push({ namespace: 'custom', key, type, value: String(value) });
-  mf('supplier', 'single_line_text_field', String(form.supplier || '').trim());
-  mf('reorder_url', 'url', link);
-  mf('reorder_at', 'number_integer', reorderAt);
-  mf('reorder_qty', 'number_integer', reorderQty);
+  const metafields = settings.fields.filter((f) => f.value !== null).map((f) => ({ namespace: 'custom', key: f.key, type: f.type, value: String(f.value) }));
 
   const variants = [];
   for (const color of colors) {
@@ -190,75 +205,37 @@ export async function blankLists(gql = graphql) {
   return { allBlanks: all, blanks: all.filter((p) => !titles.has(templateTitle(p.title))) };
 }
 
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const admin = (id) => `https://admin.shopify.com/store/${config.shop}/products/${String(id).split('/').pop()}`;
-
-export function renderAddBlankPage({ key, form = {}, result = null, blanks = [], allBlanks = [] }) {
+/** One job at a time: `show` is 'new', 'colors' or 'tags'. */
+export function renderAddBlankPage({ key = '', form = {}, result = null, blanks = [], allBlanks = [], show = 'new', nav = false }) {
   const f = { sizes: DEFAULT_SIZES, template: true, ...form };
   let banner = '';
   if (result?.errors) banner = `<div class="msg bad"><b>Nothing was created.</b><ul>${result.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
-  else if (result?.dryRun) banner = `<div class="msg">Dry run: would create ${esc(result.title)} with ${result.variants} colors/sizes.</div>`;
+  else if (result?.dryRun) banner = `<div class="msg">Practice mode: would create ${esc(result.title)} with ${result.variants} colors/sizes.</div>`;
   else if (result?.blank) {
     banner = `<div class="msg ok"><b>Created <a href="${esc(admin(result.blank.id))}" target="_blank">${esc(result.blank.title)}</a></b> with ${result.variants} colors/sizes, all at 0. Count your shirts and enter the numbers in Shopify.${result.tag ? `<br>Tag for its designs: <code>${esc(result.tag)}</code>` : '<br>No word in its name is unique to it, so the blank: tag won\'t work. Rename it with its style number.'}`;
     if (result.template?.product?.id) banner += `<br>Design template: <a href="${esc(admin(result.template.product.id))}" target="_blank">${esc(result.template.product.title)}</a>. Duplicate it for each new design.`;
     banner += '</div>';
   } else if (result?.colorsAdded) {
     const c = result.colorsAdded;
-    banner = `<div class="msg ok">${c.dryRun ? 'Dry run: would add' : 'Added'} <b>${esc(c.added.join(', '))}</b> to <a href="${esc(admin(c.blank.id))}" target="_blank">${esc(c.blank.title)}</a> (${c.variants} new color/sizes, at 0). Its design template gets them in a minute. Enter the counts in Shopify.${c.already.length ? ` Already there: ${esc(c.already.join(', '))}.` : ''}</div>`;
+    banner = `<div class="msg ok">${c.dryRun ? 'Practice mode: would add' : 'Added'} <b>${esc(c.added.join(', '))}</b> to <a href="${esc(admin(c.blank.id))}" target="_blank">${esc(c.blank.title)}</a> (${c.variants} new color/sizes, at 0). Its design template gets them in a minute. Enter the counts in Shopify.${c.already.length ? ` Already there: ${esc(c.already.join(', '))}.` : ''}</div>`;
   } else if (result?.templateOnly) {
     const t = result.templateOnly;
     banner = `<div class="msg ok">${t.existed ? 'Already there' : 'Created'}: <a href="${esc(admin(t.product.id))}" target="_blank">${esc(t.product.title)}</a></div>`;
   }
-  const action = `?key=${esc(key)}`;
-  const tagList = allBlanks.length
-    ? `<h2>Blank tags</h2><div class="v">Add one of these tags to a design product to link it to that blank.</div><ul class="list">${allBlanks
-        .map((b) => `<li><span>${esc(b.title)}</span>${b.tag ? `<code class="tag">${esc(b.tag)}</code>` : '<span class="v">rename with its style number</span>'}</li>`)
-        .join('')}</ul>`
-    : '';
-  const templates = blanks.length
-    ? `<h2>Blanks without a design template</h2><ul class="list">${blanks
-        .map((b) => `<li><span>${esc(b.title)}</span><form method="post" action="/add-blank/template${action}"><input type="hidden" name="id" value="${esc(b.id)}"><button>Make template</button></form></li>`)
-        .join('')}</ul>`
-    : '';
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Add a blank</title>
-<style>
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#6b6b6b;--line:#d9d9d9;--accent:#0a6c4a;--warn:#b42318;--okbg:#e8f5ef;--badbg:#fdecea}
-@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#eee;--muted:#a0a0a0;--line:#3a3a3a;--accent:#3fbf8f;--warn:#ff7a6e;--okbg:#12291f;--badbg:#2e1513}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:640px;margin:0 auto;padding:16px}
-h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:28px 0 8px}
-.v{color:var(--muted);font-size:13px}
-label{display:block;margin:14px 0 4px;font-weight:600}
-input[type=text],input[type=url],input[type=number],textarea,select{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
-textarea{min-height:84px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-button{padding:10px 16px;border:0;border-radius:6px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
-button.sec{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:6px 10px;font-size:13px}
-.check{display:flex;gap:8px;align-items:center;margin-top:16px;font-weight:400}
-.msg{padding:12px;border-radius:8px;margin:12px 0;border:1px solid var(--line)}.ok{background:var(--okbg)}.bad{background:var(--badbg)}
-.msg ul{margin:6px 0 0;padding-left:20px}a{color:var(--accent)}
-.list{list-style:none;padding:0}.list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
-.list form{margin:0}
-code.tag{font:14px ui-monospace,monospace;padding:3px 8px;border:1px solid var(--line);border-radius:6px;white-space:nowrap;user-select:all}
-</style></head>
-<body><main>
-<h1>Add a blank</h1>
-<div class="v">Creates the blank product in Shopify with every color and size, ready for Blank Sync and the reorder list.</div>
-${banner}
-${tagList}
-<h2>New blank</h2>
+  const action = `?key=${encodeURIComponent(key)}`;
+  const tabs = [['new', 'New shirt style'], ['colors', 'Add colors'], ['tags', 'Tags and templates']]
+    .map(([id, label]) => `<a href="/add-blank${action}&do=${id}"${id === show ? ' aria-current="true"' : ''}>${label}</a>`)
+    .join('');
+  const newForm = `<p class="lead">Start stocking a new shirt. This makes the product in Shopify with every color and size, at 0. It does not show in the online store.</p>
 <form method="post" action="/add-blank${action}">
-<label for="title">Blank name</label>
+<label for="title">Shirt name</label>
 <input type="text" id="title" name="title" required placeholder="Gildan 64000 Inventory" value="${esc(f.title)}">
-<div class="v">Put the style number in the name (like G640). Designs can then link with the tag blank:G640.</div>
-<div class="row">
+<div class="v">Include the style number, like 64000. It is how designs find this shirt.</div>
+<div class="two">
 <div><label for="brand">Brand</label><input type="text" id="brand" name="brand" placeholder="Gildan" value="${esc(f.brand)}"></div>
 <div><label for="supplier">Supplier</label><input type="text" id="supplier" name="supplier" placeholder="Ninja Blanks" value="${esc(f.supplier)}"></div>
 </div>
-<label for="reorderUrl">Supplier link</label>
+<label for="reorderUrl">Link to the supplier's page</label>
 <input type="url" id="reorderUrl" name="reorderUrl" placeholder="https://..." value="${esc(f.reorderUrl)}">
 <button type="button" class="sec" id="load" style="margin-top:8px">Get colors from this link</button> <span class="v" id="loadmsg"></span>
 <label for="colors">Colors</label>
@@ -266,28 +243,43 @@ ${tagList}
 <div class="v">Separate with commas or new lines. Use the same names your designs use.</div>
 <label for="sizes">Sizes</label>
 <input type="text" id="sizes" name="sizes" value="${esc(f.sizes)}">
-<div class="row">
-<div><label for="reorderAt">Reorder at</label><input type="number" min="0" id="reorderAt" name="reorderAt" placeholder="3" value="${esc(f.reorderAt)}"></div>
-<div><label for="reorderQty">Order quantity</label><input type="number" min="0" id="reorderQty" name="reorderQty" placeholder="12" value="${esc(f.reorderQty)}"></div>
+<div class="two">
+<div><label for="reorderAt">Reorder when down to</label><input type="number" min="0" id="reorderAt" name="reorderAt" placeholder="3" value="${esc(f.reorderAt)}"></div>
+<div><label for="reorderQty">How many to order</label><input type="number" min="1" id="reorderQty" name="reorderQty" placeholder="12" value="${esc(f.reorderQty)}"></div>
 </div>
-<div class="v">Each color/size is reordered when it falls to "Reorder at". You can change single sizes later in Shopify.</div>
+<div class="v">These numbers are for each color and size. You can change them later.</div>
 <label for="cost">Cost per shirt (optional)</label>
 <input type="text" id="cost" name="cost" inputmode="decimal" placeholder="3.25" value="${esc(f.cost)}">
-<label class="check"><input type="checkbox" name="template" value="1"${f.template ? ' checked' : ''}> Also make a design template to duplicate</label>
-<p><button type="submit">Create blank</button></p>
-</form>
-${allBlanks.length ? `<h2>Add colors to a blank</h2>
+<label class="check"><input type="checkbox" name="template" value="1"${f.template ? ' checked' : ''}> Also make a template for new designs (recommended)</label>
+<p><button type="submit">Add this shirt</button></p>
+</form>`;
+  const colorForm = allBlanks.length
+    ? `<p class="lead">Add new colors to a shirt we already stock.</p>
 <form method="post" action="/add-blank/colors${action}">
-<label for="blankId">Blank</label>
+<label for="blankId">Which shirt?</label>
 <select id="blankId" name="id">${allBlanks.map((b) => `<option value="${esc(b.id)}">${esc(b.title)}</option>`).join('')}</select>
-<button type="button" class="sec" id="loadNew" style="margin-top:8px">Show supplier colors I don't have</button> <span class="v" id="newmsg"></span>
+<button type="button" class="sec" id="loadNew" style="margin-top:8px">Show colors we don't have yet</button> <span class="v" id="newmsg"></span>
 <label for="newColors">New colors</label>
 <textarea id="newColors" name="colors" placeholder="Maroon, Forest Green"></textarea>
-<div class="v">Adds every size of each color, at 0, to the blank and its design template. Existing designs are left alone.</div>
+<div class="v">Adds every size of each color, at 0, to the shirt and its template. Designs already in the store do not change.</div>
 <p><button type="submit">Add colors</button></p>
-</form>` : ''}
-${templates}
-<script>
+</form>`
+    : '<p>There are no blank shirts yet. Add a shirt style first.</p>';
+  const tagList = `<p class="lead">To link a design to a shirt, add the shirt's tag to the design product in Shopify. Designs made from a template are linked already.</p>
+<h2>Tag for each shirt</h2><ul class="list">${allBlanks
+    .map((b) => `<li><span class="grow">${esc(b.title)}</span>${b.tag ? `<code class="tag">${esc(b.tag)}</code>` : '<span class="v">Add its style number to its name</span>'}</li>`)
+    .join('')}</ul>
+<h2>Shirts without a template</h2>
+${blanks.length
+    ? `<p class="v">A template is a ready-made draft you duplicate for each new design.</p><ul class="list">${blanks
+        .map((b) => `<li><span class="grow">${esc(b.title)}</span><form method="post" action="/add-blank/template${action}"><input type="hidden" name="id" value="${esc(b.id)}"><button class="sec">Make template</button></form></li>`)
+        .join('')}</ul>`
+    : '<p class="v">Every shirt has one.</p>'}`;
+  const body = `<h1>Add shirts</h1>
+<div class="tabs">${tabs}</div>
+${banner}
+${show === 'colors' ? colorForm : show === 'tags' ? tagList : newForm}`;
+  const script = `
 document.getElementById('loadNew') && (document.getElementById('loadNew').onclick = async () => {
   const msg = document.getElementById('newmsg');
   msg.textContent = 'Looking...';
@@ -300,7 +292,7 @@ document.getElementById('loadNew') && (document.getElementById('loadNew').onclic
     msg.textContent = d.colors.length + ' colors you do not have. Keep only the ones you want.';
   } catch (e) { msg.textContent = 'Could not read the supplier page.'; }
 });
-document.getElementById('load').onclick = async () => {
+document.getElementById('load') && (document.getElementById('load').onclick = async () => {
   const link = document.getElementById('reorderUrl').value.trim();
   const msg = document.getElementById('loadmsg');
   if (!link) { msg.textContent = 'Paste the supplier link first.'; return; }
@@ -312,7 +304,6 @@ document.getElementById('load').onclick = async () => {
     document.getElementById('colors').value = d.colors.join(', ');
     msg.textContent = d.colors.length + ' colors found. Remove any you do not stock.';
   } catch (e) { msg.textContent = 'Could not read that page. Type the colors in.'; }
-};
-</script>
-</main></body></html>`;
+});`;
+  return page({ title: 'Add shirts', active: 'add', nav, body, script });
 }

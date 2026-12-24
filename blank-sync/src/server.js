@@ -1,11 +1,10 @@
 // HTTP server: receives Shopify webhooks.
 import http from 'node:http';
-import crypto from 'node:crypto';
 import { config, requireShopConfig } from './config.js';
 import { verifyWebhook } from './shopify.js';
 import { topicHandlers } from './handlers.js';
 import { getBlankMap } from './blankMap.js';
-import { fetchBlanksForRestock, computeReorder, renderReorderPage, reorderKey, addExactLinks } from './restock.js';
+import { fetchBlanksForRestock, computeReorder, renderReorderPage, renderReorderEmail, reorderKey, addExactLinks } from './restock.js';
 import { addBlankKey, createBlank, colorsFromLink, blankLists, renderAddBlankPage, addColorsToBlank, newSupplierColors } from './addBlank.js';
 import { createTemplate } from './templates.js';
 import { mockupsKey, loadProduct, listTagged, designTags, saveArt, savePlace, savePhoto, makeMockups, hidePlainPhotos } from './mockups.js';
@@ -14,6 +13,9 @@ import { customOrdersKey, saveCustomerArt, allowedOrigins, originAllowed, rateLi
 import { artUploadScript } from './artScript.js';
 import { renderCustomOrdersPage } from './customOrdersPage.js';
 import { designerProduct, designerScript, mockupRequest, drawMockup } from './designer.js';
+import { renderHome, homeStatus, isStaff, sameKey, staffKeyOk, staffCookie } from './home.js';
+import { loadBlanks, saveBlankSettings, renderBlanksPage } from './blanksPage.js';
+import { renderNoAccess, renderProblem } from './layout.js';
 import { emailConfigured, reorderEmailText, sendReorderEmail } from './email.js';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -34,12 +36,24 @@ const sameSite = (back) => {
 };
 const withMsg = (back, msg, bad) => `${back}${back.includes('?') ? '&' : '?'}${bad ? 'bad=1&' : ''}msg=${encodeURIComponent(msg)}`;
 
-async function handleMockups(req, res, url) {
-  const key = url.searchParams.get('key');
-  const html = (body) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(body);
-  };
+// Staff pages: never cached or indexed, never shown inside another site, and the link's key is never passed on.
+function sendHtml(res, body, status = 200, headers = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Robots-Tag': 'noindex',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'same-origin',
+    ...headers,
+  });
+  return res.end(body);
+}
+
+const readForm = async (req) => Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+
+async function handleMockups(req, res, url, nav) {
+  const key = url.searchParams.get('key') || '';
+  const html = (body) => sendHtml(res, body);
   const redirect = (to) => {
     res.writeHead(303, { Location: to });
     return res.end();
@@ -48,13 +62,13 @@ async function handleMockups(req, res, url) {
   const bad = url.searchParams.get('bad') === '1';
   if (req.method === 'GET' && url.pathname === '/mockups') {
     const tag = url.searchParams.get('tag');
-    if (!tag) return html(renderMockupHome({ key, tags: designTags(await listTagged('')), msg }));
-    return html(renderMockupGroup({ key, tag, products: (await listTagged(tag)).filter((p) => p.colors.length), msg, bad }));
+    if (!tag) return html(renderMockupHome({ key, tags: designTags(await listTagged('')), msg, bad, nav }));
+    return html(renderMockupGroup({ key, tag, products: (await listTagged(tag)).filter((p) => p.colors.length), msg, bad, nav }));
   }
   if (req.method === 'GET' && url.pathname === '/mockups/product') {
     const product = await loadProduct(url.searchParams.get('id') || '');
     if (!product) return redirect(withMsg(`/mockups?key=${encodeURIComponent(key)}`, 'That product no longer exists.', true));
-    return html(renderMockupProduct({ key, product, tag: url.searchParams.get('tag') || '', msg, bad }));
+    return html(renderMockupProduct({ key, product, tag: url.searchParams.get('tag') || '', msg, bad, nav }));
   }
   if (req.method === 'POST' && url.pathname === '/mockups/make') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
@@ -81,14 +95,14 @@ async function handleMockups(req, res, url) {
         ? (await listTagged(tag)).filter((p) => p.designs.includes(design)).map((p) => p.id)
         : [String(form.get('id') || '')];
       const r = await saveArt({ productIds: ids, design, buf: Buffer.from(await file.arrayBuffer()), filename: file.name || 'art.png', mimeType: file.type });
-      return redirect(withMsg(back, r.dryRun ? `Dry run: would save ${design} art on ${r.products} product(s).` : `Saved ${design} art on ${r.products} product${r.products === 1 ? '' : 's'}. Check the preview, then make the mockups.`));
+      return redirect(withMsg(back, r.dryRun ? `Practice mode: would save ${design} art on ${r.products} product(s).` : `Saved ${design} art on ${r.products} product${r.products === 1 ? '' : 's'}. Check the preview, then make the mockups.`));
     } catch (e) {
       log('mockups: art upload failed:', e.message);
       return redirect(withMsg(back, e.message, true));
     }
   }
   if (req.method === 'POST' && ['/mockups/place', '/mockups/photo', '/mockups/hide'].includes(url.pathname)) {
-    const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+    const form = await readForm(req);
     const back = sameSite(form.back);
     try {
       if (url.pathname === '/mockups/place') {
@@ -100,7 +114,7 @@ async function handleMockups(req, res, url) {
         return redirect(withMsg(back, `Photo for ${form.color} saved.`));
       }
       const r = await hidePlainPhotos(form.id);
-      return redirect(withMsg(back, r.dryRun ? `Dry run: would hide ${r.wouldHide} photo(s).` : `Took ${r.hidden} plain photo${r.hidden === 1 ? '' : 's'} off the product page.`));
+      return redirect(withMsg(back, r.dryRun ? `Practice mode: would hide ${r.wouldHide} photo(s).` : `Took ${r.hidden} plain photo${r.hidden === 1 ? '' : 's'} off the product page.`));
     } catch (e) {
       log('mockups:', e.message);
       return redirect(withMsg(back, e.message, true));
@@ -122,15 +136,37 @@ function readBody(req) {
 export function createServer() {
   return http.createServer(async (req, res) => {
     try {
-      if (req.method === 'GET' && (req.url === '/' || req.url === '/health')) {
+      if (req.method === 'GET' && req.url === '/health') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         return res.end(`blank-sync ok${config.dryRun ? ' (dry run)' : ''}`);
       }
       const url = new URL(req.url, 'http://x');
       const keyOk = (expected = reorderKey()) => {
-        const key = url.searchParams.get('key') || '';
-        return key.length === expected.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
+        return sameKey(url.searchParams.get('key'), expected);
       };
+      // Staff who opened the staff link can use every page. The older single-page links keep working.
+      const staff = isStaff(req.headers);
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/home')) {
+        // Opening the link signs this device in. The key stays in the address so a bookmark always works.
+        if (staffKeyOk(url.searchParams.get('key'))) return sendHtml(res, renderHome(), 200, { 'Set-Cookie': staffCookie() });
+        return staff ? sendHtml(res, renderHome()) : sendHtml(res, renderNoAccess(), 403);
+      }
+      if (req.method === 'GET' && url.pathname === '/home/status') {
+        res.writeHead(staff ? 200 : 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(staff ? await homeStatus({ log }) : {}));
+      }
+      if (url.pathname === '/blanks' && ['GET', 'POST'].includes(req.method)) {
+        if (!staff) return sendHtml(res, renderNoAccess(), 403);
+        try {
+          const form = req.method === 'POST' ? await readForm(req) : {};
+          const result = req.method === 'POST' ? await saveBlankSettings(form) : null;
+          if (result?.title) log(`blanks: settings saved for ${result.title}`);
+          return sendHtml(res, renderBlanksPage({ blanks: await loadBlanks(), result, form }));
+        } catch (e) {
+          log('blanks page failed:', e.message);
+          return sendHtml(res, renderProblem({ nav: true, active: 'blanks', message: e.message.slice(0, 300) }), 500);
+        }
+      }
       // Customer art upload, called from the store's product pages.
       if (url.pathname === '/art-upload.js' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
@@ -207,42 +243,26 @@ export function createServer() {
         }
       }
       if (url.pathname === '/custom-orders' && req.method === 'GET') {
-        if (!keyOk(customOrdersKey())) {
-          res.writeHead(403, { 'Content-Type': 'text/plain' });
-          return res.end('This link is missing its key. Ask the owner for the Custom orders link.');
-        }
+        if (!staff && !keyOk(customOrdersKey())) return sendHtml(res, renderNoAccess(), 403);
         const days = Math.min(365, Math.max(7, Number(url.searchParams.get('days')) || 120));
-        let html;
+        const show = url.searchParams.get('show') === 'all' ? 'all' : 'todo';
         try {
-          html = renderCustomOrdersPage({ orders: await ordersWithArt({ days }), days });
+          return sendHtml(res, renderCustomOrdersPage({ orders: await ordersWithArt({ days }), days, show, nav: staff, key: url.searchParams.get('key') || '' }));
         } catch (e) {
           log('custom orders page failed:', e.message);
-          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-          return res.end(`Could not load orders from Shopify: ${e.message.slice(0, 300)}`);
+          return sendHtml(res, renderProblem({ nav: staff, active: 'orders', message: `Could not load orders from Shopify: ${e.message.slice(0, 300)}` }), 500);
         }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-        return res.end(html);
       }
       // Mockups: its own key.
       if (url.pathname === '/mockups' || url.pathname.startsWith('/mockups/')) {
-        if (!keyOk(mockupsKey())) {
-          res.writeHead(403, { 'Content-Type': 'text/plain' });
-          return res.end('This link is missing its key. Ask the owner for the Mockups link.');
-        }
-        return await handleMockups(req, res, url);
+        if (!staff && !keyOk(mockupsKey())) return sendHtml(res, renderNoAccess(), 403);
+        return await handleMockups(req, res, url, staff);
       }
       // Add a blank: its own key, so the reorder link alone can't create products.
       if (url.pathname.startsWith('/add-blank')) {
-        if (!keyOk(addBlankKey())) {
-          res.writeHead(403, { 'Content-Type': 'text/plain' });
-          return res.end('This link is missing its key. Ask the owner for the Add a blank link.');
-        }
-        const key = url.searchParams.get('key');
-        const page = async (args) => {
-          const html = renderAddBlankPage({ key, ...(await blankLists()), ...args });
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-          return res.end(html);
-        };
+        if (!staff && !keyOk(addBlankKey())) return sendHtml(res, renderNoAccess(), 403);
+        const key = url.searchParams.get('key') || '';
+        const page = async (args) => sendHtml(res, renderAddBlankPage({ key, nav: staff, ...(await blankLists()), ...args }));
         if (req.method === 'GET' && url.pathname === '/add-blank/colors') {
           const link = url.searchParams.get('url') || '';
           const colors = /^https:\/\//i.test(link) ? await colorsFromLink(link).catch(() => []) : [];
@@ -255,23 +275,23 @@ export function createServer() {
           return res.end(JSON.stringify(out));
         }
         if (req.method === 'POST' && url.pathname === '/add-blank/colors') {
-          const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+          const form = await readForm(req);
           const result = await addColorsToBlank(form.id, form.colors);
           if (result.colorsAdded) log(`add-blank: added ${result.colorsAdded.added.join(', ')} to ${result.colorsAdded.blank.title}`);
-          return page({ result });
+          return page({ result, show: 'colors' });
         }
-        if (req.method === 'GET' && url.pathname === '/add-blank') return page({});
+        if (req.method === 'GET' && url.pathname === '/add-blank') return page({ show: url.searchParams.get('do') || 'new' });
         if (req.method === 'POST' && url.pathname === '/add-blank') {
-          const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+          const form = await readForm(req);
           form.template = form.template === '1';
           const result = await createBlank(form);
           if (result.blank) log(`add-blank: created ${result.blank.title}`);
           return page({ form: result.errors || result.dryRun ? form : {}, result });
         }
         if (req.method === 'POST' && url.pathname === '/add-blank/template') {
-          const form = Object.fromEntries(new URLSearchParams((await readBody(req)).toString()));
+          const form = await readForm(req);
           const t = await createTemplate(form.id);
-          return page({ result: t.dryRun ? { dryRun: true, title: t.product.title, variants: t.variants } : { templateOnly: t } });
+          return page({ result: t.dryRun ? { dryRun: true, title: t.product.title, variants: t.variants } : { templateOnly: t }, show: 'tags' });
         }
       }
       // Called every morning by Cloud Scheduler. ?test=1 sends even when nothing is low.
@@ -296,20 +316,15 @@ export function createServer() {
             ? `Reorder blanks: ${result.lowCount} color/size${result.lowCount === 1 ? '' : 's'} low`
             : 'Blank Sync test email: nothing to reorder',
           text: reorderEmailText(result, pageUrl),
-          html: renderReorderPage(result),
+          html: renderReorderEmail(result),
         });
         log(`reorder email sent (${result.lowCount} low)`);
         res.writeHead(200);
         return res.end('sent');
       }
       if (req.method === 'GET' && url.pathname === '/reorder') {
-        if (!keyOk()) {
-          res.writeHead(403, { 'Content-Type': 'text/plain' });
-          return res.end('This link is missing its key. Ask the owner for the reorder page link.');
-        }
-        const html = renderReorderPage(await addExactLinks(computeReorder(await fetchBlanksForRestock())));
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-        return res.end(html);
+        if (!staff && !keyOk()) return sendHtml(res, renderNoAccess(), 403);
+        return sendHtml(res, renderReorderPage(await addExactLinks(computeReorder(await fetchBlanksForRestock())), { nav: staff }));
       }
       if (req.method === 'POST' && req.url.startsWith('/webhooks')) {
         const raw = await readBody(req);
@@ -333,6 +348,7 @@ export function createServer() {
     } catch (err) {
       // A 500 makes Shopify retry; changes use idempotency keys, so a retry won't double count.
       log('error', err.stack || err);
+      if (!res.headersSent && isStaff(req.headers)) return sendHtml(res, renderProblem({ nav: true, message: String(err.message || err).slice(0, 300) }), 500);
       res.writeHead(500);
       res.end('error');
     }
