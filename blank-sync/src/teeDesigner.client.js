@@ -2,7 +2,9 @@
 // with `S` (settings) put in front of it. Plain ES5 so it works on every browser the store supports.
 // Theme snippet: <div data-blank-sync-designer data-product="{{ product.id }}"></div>
 (function () {
-  var ACCEPT = '.png,.jpg,.jpeg,.svg,.pdf,.ai,.eps,.psd';
+  // Safari, and every browser on an iPhone or iPad, already turns iPhone photos into JPGs for us, but
+  // only while HEIC is missing from this list. Other browsers need it listed to offer the photo at all.
+  var ACCEPT = '.png,.jpg,.jpeg,.svg,.pdf,.ai,.eps,.psd' + (/^Apple/.test(navigator.vendor || '') ? '' : ',.heic,.heif');
   var css = '.bsd{margin:12px 0}.bsd__t{font-weight:600;margin:0 0 6px}' +
     '.bsd__stage{position:relative;width:100%;max-width:520px;background:#eee;border-radius:8px;overflow:hidden;user-select:none;-webkit-user-select:none}' +
     '.bsd__shirt{display:block;width:100%;height:auto;pointer-events:none}' +
@@ -55,6 +57,15 @@
     img.src = url;
   }
 
+  // A HEIC photo can't be shown by most browsers: preview the picture the app converted it to.
+  function converted(url, done) {
+    var src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'width=1500';
+    var img = new Image();
+    img.onload = function () { done(img.naturalWidth ? { src: src, w: img.naturalWidth, h: img.naturalHeight } : null); };
+    img.onerror = function () { done(null); };
+    img.src = src;
+  }
+
   function setup(box) {
     if (box.dataset.ready) return;
     box.dataset.ready = '1';
@@ -98,7 +109,7 @@
     pick.appendChild(input); pick.appendChild(status);
     box.appendChild(pick);
     box.appendChild(el('p', 'bsd__h', box.getAttribute('data-help') ||
-      'A PNG with a see-through background prints best and shows on the preview. JPG and SVG preview too. PDF, AI, EPS and PSD work, shown as a box. Up to 25 MB.'));
+      'A PNG with a see-through background prints best and shows on the preview. JPG, SVG and iPhone photos (HEIC) preview too. PDF, AI, EPS and PSD work, shown as a box. Up to 25 MB.'));
     var hidden = el('div');
     box.appendChild(hidden);
 
@@ -292,14 +303,14 @@
       var ext = (file.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
       var showable = /^(png|jpe?g|svg)$/.test(ext);
       busy = true; say('Uploading ' + file.name + '...');
-      var shown = null, url = null, failed = false;
+      var shown = null, url = null, failed = false, name = file.name, isPhoto = /^(png|jpe?g)$/.test(ext);
       function finish() {
         if (failed || !url || (showable && shown === null)) return;
         busy = false;
         var was = art;
         art = shown && shown !== false
-          ? { url: url, name: file.name, kind: 'image', w: shown.w, h: shown.h, mockup: /^(png|jpe?g)$/.test(ext) }
-          : { url: url, name: file.name, kind: 'file', w: 1, h: 1, mockup: false };
+          ? { url: url, name: name, kind: 'image', w: shown.w, h: shown.h, mockup: isPhoto }
+          : { url: url, name: name, kind: 'file', w: 1, h: 1, mockup: false };
         if (shown && shown !== false) artImg.src = shown.src;
         if (!was) { pos = { cx: 0.5, top: 0, s: Math.min(1, 10 / (info ? info.printWidthIn : 12)) }; }
         say('Uploaded: ' + file.name + (shown && shown.blank ? ' (this picture looks empty)' : ''), shown && shown.blank ? 'bad' : 'ok');
@@ -309,7 +320,13 @@
       var body = new FormData(); body.append('file', file, file.name);
       fetch(S.appUrl + '/art/upload', { method: 'POST', body: body })
         .then(function (r) { return r.json().catch(function () { return { error: 'Upload failed (' + r.status + ').' }; }); })
-        .then(function (d) { if (!d || !d.url) throw new Error((d && d.error) || 'Upload failed.'); url = d.url; finish(); })
+        .then(function (d) {
+          if (!d || !d.url) throw new Error((d && d.error) || 'Upload failed.');
+          url = d.url; name = d.name || file.name;
+          if (!d.converted) return finish();
+          isPhoto = true; shown = null; showable = true;
+          converted(url, function (r) { shown = r || false; finish(); });
+        })
         .catch(function (e) { failed = true; busy = false; say(file.name + ': ' + e.message + ' Please try again, or email your art to us.', 'bad'); draw(); });
       draw();
     });

@@ -82,6 +82,7 @@ gcloud run deploy blank-sync \
   --allow-unauthenticated \
   --max-instances 1 \
   --concurrency 1 \
+  --memory 1Gi \
   --set-env-vars SHOPIFY_SHOP=YOUR-STORE,SHOPIFY_CLIENT_ID=...,SHOPIFY_CLIENT_SECRET=...,DRY_RUN=true
 ```
 
@@ -90,7 +91,8 @@ gcloud run deploy blank-sync \
 
 Cost: Cloud Run's free tier covers 2 million requests a month, so a store this size should cost
 $0 to a few dollars a month. `--max-instances 1 --concurrency 1` makes sure two orders are never
-processed at the same moment, which keeps the counts exact.
+processed at the same moment, which keeps the counts exact. `--memory 1Gi` leaves room to convert
+the largest iPhone photos (48 megapixels).
 
 ### 3. Create the fields and webhooks
 
@@ -152,7 +154,8 @@ Saved per product in JSON metafields: `custom.mockup_art`, `mockup_place`, `mock
 
 Any product tagged **Upload** shows an "Upload your art" box on its store page (once the theme has
 the snippet below). The customer picks the blank, color and size as usual, then uploads a PNG, JPG,
-PDF, SVG, AI, EPS or PSD (25 MB max). The file is saved in Shopify Files (named `customer-art-...`)
+PDF, SVG, AI, EPS, PSD or iPhone photo (25 MB max). HEIC photos are turned into a JPG on the way in,
+so they preview and open anywhere (Safari and iPhones already do this themselves before uploading). The file is saved in Shopify Files (named `customer-art-...`)
 and its link goes on the order as the **Artwork** line property. Add to cart is blocked until the
 upload finishes. Orders with art are tagged `custom-art`.
 

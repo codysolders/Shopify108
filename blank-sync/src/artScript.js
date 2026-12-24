@@ -24,7 +24,9 @@ export function artUploadScript(appUrl) {
   const settings = JSON.stringify({ appUrl, prop: ART_PROPERTY, nameProp: ART_NAME_PROPERTY, sets: QUESTION_SETS });
   return `(function () {
   var S = ${settings};
-  var ACCEPT = '.png,.jpg,.jpeg,.pdf,.svg,.ai,.eps,.psd';
+  // Safari, and every browser on an iPhone or iPad, already turns iPhone photos into JPGs for us, but
+  // only while HEIC is missing from this list. Other browsers need it listed to offer the photo at all.
+  var ACCEPT = '.png,.jpg,.jpeg,.pdf,.svg,.ai,.eps,.psd' + (/^Apple/.test(navigator.vendor || '') ? '' : ',.heic,.heif');
   var css = '.bsa{margin:12px 0;padding:14px;border:1px dashed currentColor;border-radius:8px}' +
     '.bsa__t{font-weight:600;margin:0 0 4px}.bsa__h{font-size:.85em;opacity:.75;margin:0 0 10px}' +
     '.bsa__row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0}' +
@@ -58,7 +60,7 @@ export function artUploadScript(appUrl) {
     box.appendChild(el('p', 'bsa__t', box.getAttribute('data-title') ||
       (maxFiles > 1 ? 'Upload your designs' : 'Upload your art') + (required ? ' *' : '')));
     box.appendChild(el('p', 'bsa__h', box.getAttribute('data-help') ||
-      'A PNG with a see-through background prints best. PDF, SVG, AI, EPS, PSD and JPG work too. Up to 25 MB each' +
+      'A PNG with a see-through background prints best. PDF, SVG, AI, EPS, PSD, JPG and iPhone photos (HEIC) work too. Up to 25 MB each' +
       (maxFiles > 1 ? ', up to ' + maxFiles + ' files.' : '.')));
     var list = el('div');
     box.appendChild(list);
@@ -130,7 +132,7 @@ export function artUploadScript(appUrl) {
       var remove = el('button', 'bsa__x', 'Remove'); remove.type = 'button'; remove.hidden = true;
       row.appendChild(img); row.appendChild(label); row.appendChild(remove);
       list.appendChild(row);
-      return { row: row, label: label, remove: remove };
+      return { row: row, img: img, label: label, remove: remove };
     }
 
     function upload(file) {
@@ -142,7 +144,9 @@ export function artUploadScript(appUrl) {
         .then(function (r) { return r.json().catch(function () { return { error: 'Upload failed (' + r.status + ').' }; }); })
         .then(function (d) {
           if (!d || !d.url) throw new Error((d && d.error) || 'Upload failed.');
-          var entry = { name: file.name, url: d.url, row: ui.row };
+          var entry = { name: d.name || file.name, url: d.url, row: ui.row };
+          // Most browsers can't show a HEIC photo, so show the converted one.
+          if (d.converted) { ui.img.src = d.url + (d.url.indexOf('?') < 0 ? '?' : '&') + 'width=112'; ui.img.hidden = false; }
           files.push(entry);
           ui.label.textContent = 'Uploaded: ' + file.name; ui.label.className = 'bsa__s bsa__s--ok';
           ui.remove.hidden = false;

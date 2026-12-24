@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { graphql } from './shopify.js';
+import { isHeic, convertHeic } from './heic.js';
 
 export const ART_PROPERTY = 'Artwork';
 export const ART_NAME_PROPERTY = 'Artwork file';
@@ -35,7 +36,7 @@ const ext = (name) => (String(name).toLowerCase().match(/\.([a-z0-9]+)$/) || [])
 export function checkArt(filename, buf) {
   const e = ext(filename);
   const type = ART_TYPES[e];
-  if (!type) throw fail('Please upload a PNG, JPG, PDF, SVG, AI, EPS or PSD file.');
+  if (!type) throw fail('Please upload a PNG, JPG, HEIC, PDF, SVG, AI, EPS or PSD file.');
   if (!buf?.length) throw fail('That file is empty.');
   if (buf.length > MAX_ART_BYTES) throw fail('That file is too big (25 MB max). Email it to us instead.');
   const head = buf.subarray(0, 16);
@@ -53,6 +54,32 @@ export function checkArt(filename, buf) {
   }[e];
   if (!ok()) throw fail(`That file doesn't look like a real .${e} file. Try saving it again.`);
   return { ...type, ext: e === 'jpeg' ? 'jpg' : e };
+}
+
+const PHOTO_EXT = /\.(heic|heif|hif|jpe?g|png)$/i;
+
+/**
+ * iPhone photos (HEIC) become a JPG that every browser can show; anything else passes through.
+ * Goes by what's in the file: phones and computers sometimes swap the .heic and .jpg names.
+ */
+export async function readyArt({ buf, filename }, convert = convertHeic) {
+  const name = String(filename);
+  if (!PHOTO_EXT.test(name) || !buf?.length || buf.length > MAX_ART_BYTES) return { buf, filename: name };
+  if (isHeic(buf)) {
+    try {
+      const out = await convert(buf);
+      return { buf: out.buf, filename: name.replace(PHOTO_EXT, `.${out.ext}`), converted: true };
+    } catch (e) {
+      console.log(new Date().toISOString(), `HEIC conversion failed (${buf.length} bytes):`, e.message);
+      throw fail(e.tooBig ? 'That photo has too many pixels (50 megapixels max).' : "We couldn't read that iPhone photo. Try saving it as a JPG.");
+    }
+  }
+  if (/\.(heic|heif|hif)$/i.test(name)) {
+    if (buf[0] === 0xff && buf[1] === 0xd8) return { buf, filename: name.replace(PHOTO_EXT, '.jpg') };
+    if (buf[0] === 0x89 && buf[1] === 0x50) return { buf, filename: name.replace(PHOTO_EXT, '.png') };
+    throw fail("That file doesn't look like a real iPhone photo. Try saving it as a JPG.");
+  }
+  return { buf, filename: name };
 }
 
 export const safeName = (s) =>
@@ -141,10 +168,14 @@ const errs = (list) => {
   if (list?.length) throw new Error(list.map((e) => e.message).join('; '));
 };
 
-/** Save the customer's file to Shopify Files. Returns { url, image } (url is the file's CDN link). */
-export async function saveCustomerArt({ buf, filename }, { gql = graphql, fetchImpl = fetch, delayMs = 1000, tries = 45 } = {}) {
+/**
+ * Save the customer's file to Shopify Files. Returns { url, image, name, converted }: url is the
+ * file's CDN link, name is the customer's file name (ending in .jpg if a HEIC photo was converted).
+ */
+export async function saveCustomerArt(file, { gql = graphql, fetchImpl = fetch, delayMs = 1000, tries = 45 } = {}) {
+  const { buf, filename, converted } = await readyArt(file);
   const type = checkArt(filename, buf);
-  if (config.dryRun) return { dryRun: true, url: `${config.appUrl}/dry-run/${safeName(filename)}.${type.ext}`, image: type.image };
+  if (config.dryRun) return { dryRun: true, url: `${config.appUrl}/dry-run/${safeName(filename)}.${type.ext}`, image: type.image, name: filename, converted };
   const stamp = new Date().toISOString().slice(0, 10);
   const name = `customer-art-${stamp}-${crypto.randomBytes(3).toString('hex')}-${safeName(filename)}.${type.ext}`;
   const st = (await gql(STAGE, {
@@ -166,7 +197,7 @@ export async function saveCustomerArt({ buf, filename }, { gql = graphql, fetchI
     const n = (await gql(FILE_NODE, { id })).node;
     if (n?.fileStatus === 'FAILED') throw new Error(`Shopify could not save the file: ${n.fileErrors?.map((e) => e.message).join('; ') || 'unknown error'}`);
     const url = n?.image?.url || n?.url;
-    if (n?.fileStatus === 'READY' && url) return { url, image: type.image, id };
+    if (n?.fileStatus === 'READY' && url) return { url, image: type.image, id, name: filename, converted };
     await new Promise((r) => setTimeout(r, delayMs));
   }
   throw new Error('Shopify is still saving the file. Please try again in a minute.');

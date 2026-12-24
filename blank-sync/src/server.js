@@ -200,7 +200,7 @@ export function createServer() {
           if (!file || typeof file === 'string') return json(400, { error: 'No file was sent.' });
           const out = await saveCustomerArt({ buf: Buffer.from(await file.arrayBuffer()), filename: file.name || 'art' });
           log(`art upload saved: ${out.url}`);
-          return json(200, { url: out.url, image: out.image });
+          return json(200, { url: out.url, image: out.image, name: out.name, converted: out.converted });
         } catch (e) {
           log('art upload failed:', e.message);
           return json(e.userFacing ? 400 : 500, { error: e.userFacing ? e.message : 'Upload failed on our side.' });
